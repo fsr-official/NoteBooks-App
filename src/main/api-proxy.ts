@@ -1,4 +1,7 @@
 import { proxyCachedBundle } from "./offline-cache.js";
+import "server-only";
+
+import { createHash, createPrivateKey } from "node:crypto";
 
 const API_BASE_URL = process.env.NOTEBOOKS_BACKEND_API_BASE_URL
   || "https://backend.example.invalid/api/v1/";
@@ -13,6 +16,9 @@ const FORWARDED_REQUEST_HEADERS = [
   "if-none-match",
   "if-unmodified-since",
   "x-client-id",
+  "x-request-key-id",
+  "x-request-timestamp",
+  "x-request-nonce",
 ] as const;
 const FORWARDED_RESPONSE_HEADERS = [
   "cache-control",
@@ -26,6 +32,51 @@ const FORWARDED_RESPONSE_HEADERS = [
   "x-file-sha",
   "x-repository-branch",
 ] as const;
+
+// Ed25519 signing configuration
+const ED25519_PRIVATE_KEY = process.env.NOTEBOOKS_ED25519_PRIVATE_KEY;
+let _signingKey: ArrayBuffer | null = null;
+
+function getSigningKey(): ArrayBuffer {
+  if (_signingKey) return _signingKey;
+  if (ED25519_PRIVATE_KEY) {
+    _signingKey = Buffer.from(ED25519_PRIVATE_KEY, "base64").buffer;
+  } else {
+    // Generate a temporary key pair for development
+    const { generateKeyPairSync } = require("crypto");
+    const { privateKey } = generateKeyPairSync("ed25519");
+    _signingKey = privateKey;
+  }
+  return _signingKey;
+}
+
+function signRequest(
+  method: string,
+  body: ArrayBuffer,
+  keyId: string,
+  timestamp: string,
+  nonce: string,
+  requestUrl: string
+): [string, string, string] {
+  const key = getSigningKey();
+  const url = new URL(requestUrl);
+  const canonicalTarget = `${url.pathname}${url.search}`;
+  const bodyHash = createHash("sha256").update(body).digest("hex");
+  const signingInput = [
+    method.toUpperCase(),
+    canonicalTarget,
+    timestamp,
+    nonce,
+    bodyHash,
+  ].join("\n");
+
+  const signature = createSign("ed25519")
+    .update(signingInput)
+    .digest()
+    .toString("base64url");
+
+  return [signature, timestamp, nonce];
+}
 
 export function getBackendApiBase(): URL {
   let base: URL;
@@ -132,14 +183,42 @@ async function forwardApiRequest(request: Request, target: URL): Promise<Respons
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+
+  // Ed25519 sign the request for first-party-server authentication
+  if (method !== "GET" && method !== "HEAD") {
+    const keyId = request.headers.get("x-request-key-id") || "electron-desktop";
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const nonce = crypto.randomUUID().replace(/-/g, "").substring(0, 16);
+    const boundedBody = await readBoundedRequestBody(request);
+    if (!boundedBody) return safeError(413);
+
+    const [signature, reqTimestamp, reqNonce] = signRequest(
+      method,
+      boundedBody,
+      keyId,
+      timestamp,
+      nonce,
+      request.url
+    );
+
+    headers.set("x-request-key-id", keyId);
+    headers.set("x-request-timestamp", reqTimestamp);
+    headers.set("x-request-nonce", reqNonce);
+    headers.set("x-request-signature", signature);
+  } else {
+    // For GET/HEAD, still add timestamp and nonce for consistency
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const nonce = crypto.randomUUID().replace(/-/g, "").substring(0, 16);
+    headers.set("x-request-timestamp", timestamp);
+    headers.set("x-request-nonce", nonce);
+  }
+
   headers.set("Origin", "app://notebooks");
   let body: ArrayBuffer | undefined;
   if (method !== "GET" && method !== "HEAD") {
     const declaredLength = Number(request.headers.get("content-length") ?? "0");
     if (Number.isFinite(declaredLength) && declaredLength > MAX_API_BODY_BYTES) return safeError(413);
-    const boundedBody = await readBoundedRequestBody(request);
-    if (!boundedBody) return safeError(413);
-    body = boundedBody;
+    body = await readBoundedRequestBody(request);
   }
   const upstream = await fetch(target, {
     method,
