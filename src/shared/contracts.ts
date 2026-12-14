@@ -47,6 +47,12 @@ export interface NotebooksDesktopBridge {
   readRemoteNote(identity: ServerNoteIdentity): Promise<ServerNoteContent>;
   writeRemoteNote(identity: ServerNoteIdentity, content: string): Promise<ServerNoteContent>;
   listRemoteNoteHistory(identity: ServerNoteIdentity): Promise<DesktopNoteSnapshot[]>;
+
+  // Desktop updates, v2.7 Phase 1.
+  checkForUpdates(): Promise<DesktopUpdate | null>;
+  getAutoDownloadUpdates(): Promise<boolean>;
+  setAutoDownloadUpdates(value: boolean): Promise<void>;
+  onUpdateAvailable(listener: (update: DesktopUpdate) => void): () => void;
 }
 
 declare global {
@@ -59,6 +65,14 @@ export interface ServerNoteIdentity {
   owner: string;
   repo: string;
   path: string;
+}
+
+export interface DesktopUpdate {
+  version: string;
+  downloadUrl: string;
+  notes?: string;
+  mandatory?: boolean;
+  publishedAt?: string;
 }
 
 export interface ServerNoteContent extends ServerNoteIdentity {

@@ -1,7 +1,8 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { LocalNoteSource } from "./local-source.js";
 import type { RemoteNoteSource } from "./remote-source.js";
-import type { ServerNoteIdentity } from "../shared/contracts.js";
+import type { AutoUpdater } from "./updater.js";
+import type { ServerNoteIdentity, DesktopUpdate } from "../shared/contracts.js";
 import type { NotebooksDesktopBridge, NoteFileChange } from "../shared/contracts.js";
 import type { BrowserWindow } from "electron";
 
@@ -112,6 +113,32 @@ export function registerRemoteNoteIpc(
   for (const channel of registeredChannels) {
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      assertTrustedSender(event);
+      return handlers[channel](event, ...args);
+    });
+  }
+}
+
+export function registerUpdateIpc(getUpdater: () => AutoUpdater): void {
+  const registeredChannels = [
+    "updates:check",
+    "updates:setting:get",
+    "updates:setting:set",
+  ] as const;
+
+  const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
+    "updates:check": async () => getUpdater().checkForUpdate(),
+    "updates:setting:get": async () => getUpdater().getAutoDownload(),
+    "updates:setting:set": async (_event, value: unknown) => {
+      if (typeof value !== "boolean") {
+        throw new Error("autoDownloadUpdates must be a boolean.");
+      }
+      getUpdater().setAutoDownload(value);
+    },
+  };
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
       assertTrustedSender(event);
       return handlers[channel](event, ...args);
     });

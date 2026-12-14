@@ -4,6 +4,7 @@ import type {
   DesktopLocalNoteContent,
   DesktopLocalPdf,
   DesktopNoteSnapshot,
+  DesktopUpdate,
   NoteFileChange,
   NotebooksDesktopBridge,
   ServerNoteContent,
@@ -37,6 +38,29 @@ const bridge: NotebooksDesktopBridge = {
     ipcRenderer.invoke("remote-notes:write", identity, content) as Promise<ServerNoteContent>,
   listRemoteNoteHistory: (identity) =>
     ipcRenderer.invoke("remote-notes:history", identity) as Promise<DesktopNoteSnapshot[]>,
+
+  // Desktop updates, v2.7 Phase 1.
+  checkForUpdates: () =>
+    ipcRenderer.invoke("updates:check") as Promise<DesktopUpdate | null>,
+  getAutoDownloadUpdates: () =>
+    ipcRenderer.invoke("updates:setting:get") as Promise<boolean>,
+  setAutoDownloadUpdates: (value: boolean) =>
+    ipcRenderer.invoke("updates:setting:set", value) as Promise<void>,
+  onUpdateAvailable(listener) {
+    if (typeof listener !== "function") throw new TypeError("A listener is required.");
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (
+        typeof value === "object"
+        && value !== null
+        && "version" in value
+        && typeof (value as Record<string, unknown>).version === "string"
+        && "downloadUrl" in value
+        && typeof (value as Record<string, unknown>).downloadUrl === "string"
+      ) listener(value as DesktopUpdate);
+    };
+    ipcRenderer.on("updates:available", handler);
+    return () => ipcRenderer.removeListener("updates:available", handler);
+  },
 
   onLocalNotesChanged(listener) {
     if (typeof listener !== "function") throw new TypeError("A change listener is required.");

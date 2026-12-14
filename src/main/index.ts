@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
-import { registerLocalNoteIpc, registerRemoteNoteIpc } from "./ipc.js";
+import { registerLocalNoteIpc, registerRemoteNoteIpc, registerUpdateIpc } from "./ipc.js";
 import { APP_ORIGIN, registerAppProtocol, registerAppProtocolScheme } from "./protocol.js";
 import { createNoteSources } from "./note-source.js";
 import { registerGitHubAuthIpc } from "./github-oauth.js";
+import { AutoUpdater } from "./updater.js";
 
 registerAppProtocolScheme();
 app.setName("NoteBooks");
@@ -18,6 +19,16 @@ const remoteSource = noteSources.remote;
 const githubOwner = process.env.NOTEBOOKS_GITHUB_OWNER;
 const githubRepo = process.env.NOTEBOOKS_GITHUB_REPO;
 if (githubOwner && githubRepo) remoteSource.configure(githubOwner, githubRepo);
+
+// The auto-update checker polls the Backend for a newer desktop version and
+// exposes the opt-in auto-download setting over IPC. It is optional: if the
+// Backend URL is not configured the updater is silently skipped.
+let updater: AutoUpdater | null = null;
+try {
+  updater = new AutoUpdater();
+} catch {
+  // NOTEBOOKS_BACKEND_API_BASE_URL not configured; updates are unavailable.
+}
 
 function isTrustedAppUrl(value: string): boolean {
   try {
@@ -86,6 +97,7 @@ app.whenReady().then(async () => {
   registerLocalNoteIpc(localSource, () => mainWindow);
   registerRemoteNoteIpc(remoteSource, () => mainWindow);
   registerGitHubAuthIpc();
+  if (updater) registerUpdateIpc(() => updater);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
       label: "File",
@@ -106,6 +118,14 @@ app.whenReady().then(async () => {
     },
   ]));
   await createWindow();
+  // Check for a desktop update once the window is ready and notify the renderer.
+  if (updater) {
+    void updater.checkForUpdate().then((update) => {
+      if (update && mainWindow && !mainWindow.isDestroyed()) {
+        void mainWindow.webContents.send("updates:available", update);
+      }
+    });
+  }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow();
   });
