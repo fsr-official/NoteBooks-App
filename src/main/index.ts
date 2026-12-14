@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
   registerLocalNoteIpc(localSource, () => mainWindow);
   registerRemoteNoteIpc(remoteSource, () => mainWindow);
   registerGitHubAuthIpc();
-  if (updater) registerUpdateIpc(() => updater);
+  if (updater) registerUpdateIpc(() => updater, () => mainWindow);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
       label: "File",
@@ -119,16 +119,16 @@ app.whenReady().then(async () => {
   ]));
   await createWindow();
   if (updater) {
-    // Notify the renderer whenever an update is detected (poll or SSE push).
-    updater.setUpdateListener((update) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        void mainWindow.webContents.send("updates:available", update);
-      }
-    });
+    // Install any staged update before opening the window; if this triggers a
+    // restart the rest of startup is skipped by the exiting process.
+    const installed = await updater.installPendingUpdate();
+    if (installed) return;
+    // Push update detection + opt-in background download to the renderer.
+    updater.setWindow(mainWindow);
     // Phase 1 startup poll (catches up after a restart when SSE memory is empty).
     void updater.checkForUpdate().then((update) => {
-      if (update && mainWindow && !mainWindow.isDestroyed()) {
-        void mainWindow.webContents.send("updates:available", update);
+      if (update) {
+        updater.notifyUpdate(update);
       }
     });
     // Phase 2 SSE stream for real-time push from the Backend.

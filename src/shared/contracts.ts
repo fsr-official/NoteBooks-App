@@ -53,6 +53,16 @@ export interface NotebooksDesktopBridge {
   getAutoDownloadUpdates(): Promise<boolean>;
   setAutoDownloadUpdates(value: boolean): Promise<void>;
   onUpdateAvailable(listener: (update: DesktopUpdate) => void): () => void;
+
+  // Desktop updates, v2.7 Phase 3.
+  /** Download an update to disk in the background. Resolves with the staged file path. */
+  downloadUpdate(update: DesktopUpdate): Promise<string>;
+  /** Install a staged update on the next restart and relaunch. Resolves when the restart is triggered. */
+  installAndRestart(): Promise<void>;
+  /** Returns the staged pending update, or null if none is staged. */
+  getPendingUpdate(): Promise<PendingUpdate | null>;
+  onDownloadProgress(listener: (progress: { bytesReceived: number; totalBytes?: number }) => void): () => void;
+  onUpdateReadyToInstall(listener: (update: PendingUpdate) => void): () => void;
 }
 
 declare global {
@@ -70,6 +80,18 @@ export interface ServerNoteIdentity {
 export interface DesktopUpdate {
   version: string;
   downloadUrl: string;
+  notes?: string;
+  mandatory?: boolean;
+  publishedAt?: string;
+}
+
+/** A staged update downloaded to disk and ready to install on restart. */
+export interface PendingUpdate {
+  version: string;
+  downloadUrl: string;
+  path: string;
+  size: number;
+  downloadedAt: string;
   notes?: string;
   mandatory?: boolean;
   publishedAt?: string;

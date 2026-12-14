@@ -119,11 +119,17 @@ export function registerRemoteNoteIpc(
   }
 }
 
-export function registerUpdateIpc(getUpdater: () => AutoUpdater): void {
+export function registerUpdateIpc(
+  getUpdater: () => AutoUpdater,
+  getWindow: () => BrowserWindow | null,
+): void {
   const registeredChannels = [
     "updates:check",
     "updates:setting:get",
     "updates:setting:set",
+    "updates:download",
+    "updates:install-and-restart",
+    "updates:pending:get",
   ] as const;
 
   const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
@@ -135,6 +141,28 @@ export function registerUpdateIpc(getUpdater: () => AutoUpdater): void {
       }
       getUpdater().setAutoDownload(value);
     },
+    "updates:download": async (_event, update: unknown) => {
+      const updater = getUpdater();
+      if (
+        !update
+        || typeof update !== "object"
+        || !("version" in update)
+        || !("downloadUrl" in update)
+      ) {
+        throw new Error("A valid update descriptor is required.");
+      }
+      const window = getWindow();
+      return updater.downloadUpdate(update as DesktopUpdate, (bytesReceived, totalBytes) => {
+        if (window && !window.isDestroyed()) {
+          void window.webContents.send("updates:download:progress", {
+            bytesReceived,
+            totalBytes,
+          });
+        }
+      });
+    },
+    "updates:install-and-restart": async () => getUpdater().installPendingUpdate(),
+    "updates:pending:get": async () => getUpdater().getPendingUpdate(),
   };
   for (const channel of registeredChannels) {
     ipcMain.removeHandler(channel);

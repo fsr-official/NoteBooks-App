@@ -7,6 +7,7 @@ import type {
   DesktopUpdate,
   NoteFileChange,
   NotebooksDesktopBridge,
+  PendingUpdate,
   ServerNoteContent,
   ServerNoteIdentity,
 } from "../shared/contracts.js";
@@ -60,6 +61,42 @@ const bridge: NotebooksDesktopBridge = {
     };
     ipcRenderer.on("updates:available", handler);
     return () => ipcRenderer.removeListener("updates:available", handler);
+  },
+
+  // Desktop updates, v2.7 Phase 3.
+  downloadUpdate: (update) =>
+    ipcRenderer.invoke("updates:download", update) as Promise<string>,
+  installAndRestart: () =>
+    ipcRenderer.invoke("updates:install-and-restart") as Promise<void>,
+  getPendingUpdate: () =>
+    ipcRenderer.invoke("updates:pending:get") as Promise<PendingUpdate | null>,
+  onDownloadProgress(listener) {
+    if (typeof listener !== "function") throw new TypeError("A listener is required.");
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (
+        typeof value === "object"
+        && value !== null
+        && "bytesReceived" in value
+        && typeof (value as Record<string, unknown>).bytesReceived === "number"
+      ) listener(value as { bytesReceived: number; totalBytes?: number });
+    };
+    ipcRenderer.on("updates:download:progress", handler);
+    return () => ipcRenderer.removeListener("updates:download:progress", handler);
+  },
+  onUpdateReadyToInstall(listener) {
+    if (typeof listener !== "function") throw new TypeError("A listener is required.");
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (
+        typeof value === "object"
+        && value !== null
+        && "version" in value
+        && "path" in value
+        && "size" in value
+        && typeof (value as Record<string, unknown>).size === "number"
+      ) listener(value as PendingUpdate);
+    };
+    ipcRenderer.on("updates:download-complete", handler);
+    return () => ipcRenderer.removeListener("updates:download-complete", handler);
   },
 
   onLocalNotesChanged(listener) {
