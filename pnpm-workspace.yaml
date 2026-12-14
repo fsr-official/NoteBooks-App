@@ -2,5 +2,5 @@ allowBuilds:
   esbuild: true
 
 packages:
-  - "NoteBooks-Calculator"
+  - "../NoteBooks-Calculator"
   - "node_modules/.pnpm/note-books-calculator*"

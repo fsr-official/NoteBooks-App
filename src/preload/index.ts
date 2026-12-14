@@ -6,6 +6,8 @@ import type {
   DesktopNoteSnapshot,
   NoteFileChange,
   NotebooksDesktopBridge,
+  ServerNoteContent,
+  ServerNoteIdentity,
 } from "../shared/contracts.js";
 
 const bridge: NotebooksDesktopBridge = {
@@ -20,6 +22,22 @@ const bridge: NotebooksDesktopBridge = {
     ipcRenderer.invoke("local-notes:restore", snapshotId) as Promise<DesktopLocalNoteContent>,
   openLocalPdf: (id) => ipcRenderer.invoke("local-notes:pdf-open", id) as Promise<void>,
   listLocalPdfs: () => ipcRenderer.invoke("local-notes:pdf-list") as Promise<DesktopLocalPdf[]>,
+
+  // Remote (user-owned GitHub repo) notes, v2.7.
+  githubAuthorizeUrl: () => ipcRenderer.invoke("github-oauth:authorize-url") as Promise<string>,
+  exchangeGitHubCode: (code) =>
+    ipcRenderer.invoke("github-oauth:exchange", code) as Promise<string>,
+  storeGitHubToken: (token) => ipcRenderer.invoke("github-token:store", token) as Promise<void>,
+  getGitHubToken: () => ipcRenderer.invoke("github-token:get") as Promise<string | null>,
+  deleteGitHubToken: () => ipcRenderer.invoke("github-token:delete") as Promise<void>,
+  listRemoteNotes: () => ipcRenderer.invoke("remote-notes:list") as Promise<ServerNoteIdentity[]>,
+  readRemoteNote: (identity) =>
+    ipcRenderer.invoke("remote-notes:read", identity) as Promise<ServerNoteContent>,
+  writeRemoteNote: (identity, content) =>
+    ipcRenderer.invoke("remote-notes:write", identity, content) as Promise<ServerNoteContent>,
+  listRemoteNoteHistory: (identity) =>
+    ipcRenderer.invoke("remote-notes:history", identity) as Promise<DesktopNoteSnapshot[]>,
+
   onLocalNotesChanged(listener) {
     if (typeof listener !== "function") throw new TypeError("A change listener is required.");
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {

@@ -36,6 +36,17 @@ export interface NotebooksDesktopBridge {
   openLocalPdf(id: string): Promise<void>;
   listLocalPdfs(): Promise<DesktopLocalPdf[]>;
   onLocalNotesChanged(listener: (change: NoteFileChange) => void): () => void;
+
+  // Remote (user-owned GitHub repo) notes, v2.7.
+  githubAuthorizeUrl(): Promise<string>;
+  exchangeGitHubCode(code: string): Promise<string>;
+  storeGitHubToken(token: string): Promise<void>;
+  getGitHubToken(): Promise<string | null>;
+  deleteGitHubToken(): Promise<void>;
+  listRemoteNotes(): Promise<ServerNoteIdentity[]>;
+  readRemoteNote(identity: ServerNoteIdentity): Promise<ServerNoteContent>;
+  writeRemoteNote(identity: ServerNoteIdentity, content: string): Promise<ServerNoteContent>;
+  listRemoteNoteHistory(identity: ServerNoteIdentity): Promise<DesktopNoteSnapshot[]>;
 }
 
 declare global {

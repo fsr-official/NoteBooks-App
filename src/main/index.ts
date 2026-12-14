@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
-import { registerLocalNoteIpc } from "./ipc.js";
+import { registerLocalNoteIpc, registerRemoteNoteIpc } from "./ipc.js";
 import { APP_ORIGIN, registerAppProtocol, registerAppProtocolScheme } from "./protocol.js";
 import { createNoteSources } from "./note-source.js";
+import { registerGitHubAuthIpc } from "./github-oauth.js";
 
 registerAppProtocolScheme();
 app.setName("NoteBooks");
@@ -10,6 +11,13 @@ app.setName("NoteBooks");
 let mainWindow: BrowserWindow | null = null;
 const noteSources = createNoteSources(() => mainWindow);
 const localSource = noteSources.local;
+const remoteSource = noteSources.remote;
+
+// A remote/ source points at the user's own GitHub repository. Configure it
+// from the environment so the adapter can authenticate reads/writes against it.
+const githubOwner = process.env.NOTEBOOKS_GITHUB_OWNER;
+const githubRepo = process.env.NOTEBOOKS_GITHUB_REPO;
+if (githubOwner && githubRepo) remoteSource.configure(githubOwner, githubRepo);
 
 function isTrustedAppUrl(value: string): boolean {
   try {
@@ -76,6 +84,8 @@ app.whenReady().then(async () => {
   registerAppProtocol(session.defaultSession, join(app.getAppPath(), "out", "renderer"));
   await localSource.initialize();
   registerLocalNoteIpc(localSource, () => mainWindow);
+  registerRemoteNoteIpc(remoteSource, () => mainWindow);
+  registerGitHubAuthIpc();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
       label: "File",

@@ -1,5 +1,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { LocalNoteSource } from "./local-source.js";
+import type { RemoteNoteSource } from "./remote-source.js";
+import type { ServerNoteIdentity } from "../shared/contracts.js";
 import type { NotebooksDesktopBridge, NoteFileChange } from "../shared/contracts.js";
 import type { BrowserWindow } from "electron";
 
@@ -75,6 +77,45 @@ export function registerLocalNoteIpc(
     const window = getWindow();
     if (window && !window.isDestroyed()) window.webContents.send("local-notes:changed", change);
   };
+}
+
+export function registerRemoteNoteIpc(
+  remoteSource: RemoteNoteSource,
+  getWindow: () => BrowserWindow | null,
+): void {
+  const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
+  const registeredChannels = [
+    "remote-notes:configure",
+    "remote-notes:list",
+    "remote-notes:read",
+    "remote-notes:write",
+    "remote-notes:history",
+  ] as const;
+
+  const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
+    "remote-notes:configure": async (_event, owner: unknown, repo: unknown) => {
+      if (typeof owner !== "string" || typeof repo !== "string") {
+        throw new Error("Remote notes require a repository owner and name.");
+      }
+      remoteSource.configure(owner, repo);
+    },
+    "remote-notes:list": async () => remoteSource.list(),
+    "remote-notes:read": async (_event, identity: unknown) => remoteSource.read(identity as ServerNoteIdentity),
+    "remote-notes:write": async (_event, identity: unknown, content: unknown) => {
+      if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES) {
+        throw new Error("Remote note content exceeds the supported size limit.");
+      }
+      return remoteSource.write(identity as ServerNoteIdentity, content);
+    },
+    "remote-notes:history": async (_event, identity: unknown) => remoteSource.history(identity as ServerNoteIdentity),
+  };
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      assertTrustedSender(event);
+      return handlers[channel](event, ...args);
+    });
+  }
 }
 
 export type DesktopBridge = NotebooksDesktopBridge;

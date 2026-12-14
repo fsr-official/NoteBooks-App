@@ -1,7 +1,6 @@
 import { proxyCachedBundle } from "./offline-cache.js";
-import "server-only";
 
-import { createHash, createPrivateKey } from "node:crypto";
+import { createHash, createPrivateKey, sign, type KeyObject } from "node:crypto";
 
 const API_BASE_URL = process.env.NOTEBOOKS_BACKEND_API_BASE_URL
   || "https://backend.example.invalid/api/v1/";
@@ -35,24 +34,24 @@ const FORWARDED_RESPONSE_HEADERS = [
 
 // Ed25519 signing configuration
 const ED25519_PRIVATE_KEY = process.env.NOTEBOOKS_ED25519_PRIVATE_KEY;
-let _signingKey: ArrayBuffer | null = null;
+let _signingKey: KeyObject | null = null;
 
-function getSigningKey(): ArrayBuffer {
+function getSigningKey(): KeyObject {
   if (_signingKey) return _signingKey;
   if (ED25519_PRIVATE_KEY) {
-    _signingKey = Buffer.from(ED25519_PRIVATE_KEY, "base64").buffer;
+    // The env value is the base64-encoded PKCS#8 PEM private key.
+    _signingKey = createPrivateKey(Buffer.from(ED25519_PRIVATE_KEY, "base64"));
   } else {
     // Generate a temporary key pair for development
     const { generateKeyPairSync } = require("crypto");
-    const { privateKey } = generateKeyPairSync("ed25519");
-    _signingKey = privateKey;
+    _signingKey = generateKeyPairSync("ed25519").privateKey;
   }
-  return _signingKey;
+  return _signingKey!;
 }
 
 function signRequest(
   method: string,
-  body: ArrayBuffer,
+  body: Uint8Array,
   keyId: string,
   timestamp: string,
   nonce: string,
@@ -70,10 +69,7 @@ function signRequest(
     bodyHash,
   ].join("\n");
 
-  const signature = createSign("ed25519")
-    .update(signingInput)
-    .digest()
-    .toString("base64url");
+  const signature = sign(null, Buffer.from(signingInput, "utf8"), key).toString("base64url");
 
   return [signature, timestamp, nonce];
 }
@@ -184,17 +180,24 @@ async function forwardApiRequest(request: Request, target: URL): Promise<Respons
     if (value) headers.set(name, value);
   }
 
+  // Read the request body once: it is needed both for the Ed25519 signature
+  // and for forwarding upstream (reading it twice yields an empty body).
+  let body: ArrayBuffer | null | undefined;
+  if (method !== "GET" && method !== "HEAD") {
+    const declaredLength = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_API_BODY_BYTES) return safeError(413);
+    body = await readBoundedRequestBody(request);
+    if (!body) return safeError(413);
+  }
+
   // Ed25519 sign the request for first-party-server authentication
   if (method !== "GET" && method !== "HEAD") {
     const keyId = request.headers.get("x-request-key-id") || "electron-desktop";
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const nonce = crypto.randomUUID().replace(/-/g, "").substring(0, 16);
-    const boundedBody = await readBoundedRequestBody(request);
-    if (!boundedBody) return safeError(413);
-
     const [signature, reqTimestamp, reqNonce] = signRequest(
       method,
-      boundedBody,
+      new Uint8Array(body as ArrayBuffer),
       keyId,
       timestamp,
       nonce,
@@ -214,12 +217,6 @@ async function forwardApiRequest(request: Request, target: URL): Promise<Respons
   }
 
   headers.set("Origin", "app://notebooks");
-  let body: ArrayBuffer | undefined;
-  if (method !== "GET" && method !== "HEAD") {
-    const declaredLength = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_API_BODY_BYTES) return safeError(413);
-    body = await readBoundedRequestBody(request);
-  }
   const upstream = await fetch(target, {
     method,
     headers,
