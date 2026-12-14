@@ -118,13 +118,21 @@ app.whenReady().then(async () => {
     },
   ]));
   await createWindow();
-  // Check for a desktop update once the window is ready and notify the renderer.
   if (updater) {
+    // Notify the renderer whenever an update is detected (poll or SSE push).
+    updater.setUpdateListener((update) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        void mainWindow.webContents.send("updates:available", update);
+      }
+    });
+    // Phase 1 startup poll (catches up after a restart when SSE memory is empty).
     void updater.checkForUpdate().then((update) => {
       if (update && mainWindow && !mainWindow.isDestroyed()) {
         void mainWindow.webContents.send("updates:available", update);
       }
     });
+    // Phase 2 SSE stream for real-time push from the Backend.
+    updater.connectSse();
   }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow();
