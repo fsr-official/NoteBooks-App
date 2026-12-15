@@ -20,6 +20,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
+  "dependencies": {
+    "notebooks-graphing-calculator": "workspace:^"
+  },
   "devDependencies": {
     "@types/node": "^22.15.30",
     "electron": "^36.4.0",

@@ -1,5 +1,14 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { LocalNoteSource } from "./local-source.js";
+import type { RemoteNoteSource } from "./remote-source.js";
+import type { AutoUpdater } from "./updater.js";
+import type { VersionService } from "./versioning.js";
+import type {
+  ServerNoteIdentity,
+  DesktopUpdate,
+  DesktopVersion,
+  GitTag,
+} from "../shared/contracts.js";
 import type { NotebooksDesktopBridge, NoteFileChange } from "../shared/contracts.js";
 import type { BrowserWindow } from "electron";
 
@@ -75,6 +84,140 @@ export function registerLocalNoteIpc(
     const window = getWindow();
     if (window && !window.isDestroyed()) window.webContents.send("local-notes:changed", change);
   };
+}
+
+export function registerRemoteNoteIpc(
+  remoteSource: RemoteNoteSource,
+  getWindow: () => BrowserWindow | null,
+): void {
+  const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
+  const registeredChannels = [
+    "remote-notes:configure",
+    "remote-notes:list",
+    "remote-notes:read",
+    "remote-notes:write",
+    "remote-notes:history",
+  ] as const;
+
+  const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
+    "remote-notes:configure": async (_event, owner: unknown, repo: unknown) => {
+      if (typeof owner !== "string" || typeof repo !== "string") {
+        throw new Error("Remote notes require a repository owner and name.");
+      }
+      remoteSource.configure(owner, repo);
+    },
+    "remote-notes:list": async () => remoteSource.list(),
+    "remote-notes:read": async (_event, identity: unknown) => remoteSource.read(identity as ServerNoteIdentity),
+    "remote-notes:write": async (_event, identity: unknown, content: unknown) => {
+      if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > MAX_CONTENT_BYTES) {
+        throw new Error("Remote note content exceeds the supported size limit.");
+      }
+      return remoteSource.write(identity as ServerNoteIdentity, content);
+    },
+    "remote-notes:history": async (_event, identity: unknown) => remoteSource.history(identity as ServerNoteIdentity),
+  };
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      assertTrustedSender(event);
+      return handlers[channel](event, ...args);
+    });
+  }
+}
+
+export function registerUpdateIpc(
+  getUpdater: () => AutoUpdater,
+  getWindow: () => BrowserWindow | null,
+): void {
+  const registeredChannels = [
+    "updates:check",
+    "updates:setting:get",
+    "updates:setting:set",
+    "updates:download",
+    "updates:install-and-restart",
+    "updates:pending:get",
+  ] as const;
+
+  const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
+    "updates:check": async () => getUpdater().checkForUpdate(),
+    "updates:setting:get": async () => getUpdater().getAutoDownload(),
+    "updates:setting:set": async (_event, value: unknown) => {
+      if (typeof value !== "boolean") {
+        throw new Error("autoDownloadUpdates must be a boolean.");
+      }
+      getUpdater().setAutoDownload(value);
+    },
+    "updates:download": async (_event, update: unknown) => {
+      const updater = getUpdater();
+      if (
+        !update
+        || typeof update !== "object"
+        || !("version" in update)
+        || !("downloadUrl" in update)
+      ) {
+        throw new Error("A valid update descriptor is required.");
+      }
+      const window = getWindow();
+      return updater.downloadUpdate(update as DesktopUpdate, (bytesReceived, totalBytes) => {
+        if (window && !window.isDestroyed()) {
+          void window.webContents.send("updates:download:progress", {
+            bytesReceived,
+            totalBytes,
+          });
+        }
+      });
+    },
+    "updates:install-and-restart": async () => getUpdater().installPendingUpdate(),
+    "updates:pending:get": async () => getUpdater().getPendingUpdate(),
+  };
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedSender(event);
+      return handlers[channel](event, ...args);
+    });
+  }
+}
+
+export function registerVersionIpc(
+  getVersionService: () => VersionService,
+  getWindow: () => BrowserWindow | null,
+  openVersioningWindow: () => void,
+): void {
+  const registeredChannels = [
+    "versions:list",
+    "versions:get",
+    "versions:restore",
+    "versions:git-tags",
+    "versions:open-window",
+  ] as const;
+
+  const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
+    "versions:list": async () => getVersionService().listVersions(),
+    "versions:get": async (_event, version: unknown) => {
+      if (typeof version !== "string") {
+        throw new Error("A version is required.");
+      }
+      return getVersionService().getVersion(version);
+    },
+    "versions:restore": async (_event, version: unknown) => {
+      if (typeof version !== "string") {
+        throw new Error("A version is required.");
+      }
+      return getVersionService().restoreVersion(version);
+    },
+    "versions:git-tags": async () => getVersionService().listGitTags(),
+    "versions:open-window": async () => {
+      openVersioningWindow();
+    },
+  };
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedSender(event);
+      return handlers[channel](event, ...args);
+    });
+  }
 }
 
 export type DesktopBridge = NotebooksDesktopBridge;
