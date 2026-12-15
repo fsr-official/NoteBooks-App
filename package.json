@@ -12,22 +12,42 @@
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
     "build:electron": "tsc -p tsconfig.json",
-    "build": "pnpm build:client && pnpm build:electron",
+    "build:web": "vite build --config src/web/vite.config.ts",
+    "build": "pnpm build:client && pnpm build:electron && pnpm build:web",
     "dev": "pnpm build && electron .",
     "start": "electron .",
     "package:local": "node scripts/package-local.mjs",
     "verify:package": "node scripts/verify-package.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cap:add:ios": "pnpm exec cap add ios",
+    "cap:add:android": "pnpm exec cap add android",
+    "cap:sync": "pnpm exec cap sync",
+    "cap:sync:ios": "pnpm exec cap sync ios",
+    "cap:sync:android": "pnpm exec cap sync android",
+    "cap:open:ios": "pnpm exec cap open ios",
+    "cap:open:android": "pnpm exec cap open android",
+    "build:ios": "pnpm build:web && pnpm cap:sync:ios",
+    "build:android": "pnpm build:web && pnpm cap:sync:android"
   },
   "dependencies": {
-    "notebooks-graphing-calculator": "workspace:^"
+    "notebooks-graphing-calculator": "workspace:^",
+    "@capacitor/core": "^7.1.0",
+    "@capacitor/ios": "^7.6.11",
+    "@capacitor/android": "^7.6.11",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@capacitor/cli": "^7.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
     "electron": "^36.4.0",
     "electron-builder": "26.3.6",
     "typescript": "^5.8.3",
+    "vite": "^6.1.0",
     "vitest": "^3.2.4"
   }
 }

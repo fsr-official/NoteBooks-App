@@ -7,3 +7,8 @@ coverage/
 .env*
 !.env.example
 
+# Capacitor native platforms (generated via pnpm cap:add:ios / cap:add:android,
+# regenerated with pnpm cap:sync). Do not commit native Xcode / Android projects.
+ios/
+android/
+
