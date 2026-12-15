@@ -5,24 +5,29 @@ import {
   readFile,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocalNoteSource } from "../src/main/local-source.js";
 
 const electronState = vi.hoisted(() => ({
   userDataPath: "",
   dialogResult: { canceled: false, filePaths: [] as string[] },
+  messageBoxResult: { response: 0 },
   protocolHandler: null as null | ((request: Request) => Promise<Response>),
   registeredSchemes: [] as unknown[],
   ipcHandlers: new Map<string, (...args: unknown[]) => unknown>(),
   openPath: vi.fn(async (_path: string) => ""),
+  showMessageBox: vi.fn(async () => electronState.messageBoxResult),
 }));
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn(() => electronState.userDataPath) },
   dialog: {
     showOpenDialog: vi.fn(async () => electronState.dialogResult),
+    showMessageBox: electronState.showMessageBox,
   },
   shell: { openPath: electronState.openPath },
   protocol: {
@@ -72,10 +77,12 @@ beforeEach(async () => {
   await mkdir(fixtureRoot, { recursive: true });
   await prepareUserData();
   electronState.dialogResult = { canceled: false, filePaths: [] };
+  electronState.messageBoxResult = { response: 0 };
   electronState.protocolHandler = null;
   electronState.registeredSchemes = [];
   electronState.ipcHandlers.clear();
   electronState.openPath.mockReset().mockResolvedValue("");
+  electronState.showMessageBox.mockClear();
   vi.stubGlobal("fetch", vi.fn());
 });
 
@@ -312,7 +319,7 @@ describe("local note source", () => {
   async function selectRoot(root: string) {
     const { local } = await loadModules();
     electronState.dialogResult = { canceled: false, filePaths: [root] };
-    const source = new local.LocalNoteSource(() => null);
+    const source = new LocalNoteSource(() => null);
     await source.chooseRoot();
     return source;
   }
@@ -389,6 +396,96 @@ describe("local note source", () => {
       }, 100);
     });
     await expect(change).resolves.toMatchObject({ path: "observed.md", kind: "unknown" });
+    source.dispose();
+  });
+});
+
+describe("PDF size guards", () => {
+  const WARN_BYTES = 50 * 1024 * 1024;
+  const BLOCK_BYTES = 100 * 1024 * 1024;
+
+  async function selectRoot(root: string) {
+    electronState.dialogResult = { canceled: false, filePaths: [root] };
+    const source = new LocalNoteSource(() => null);
+    await source.chooseRoot();
+    return source;
+  }
+
+  async function writeSizedPdf(root: string, name: string, sizeBytes: number): Promise<void> {
+    await writeFile(join(root, name), "%PDF-1.4 fixture\n");
+    await truncate(join(root, name), sizeBytes);
+  }
+
+  it("opens a PDF under 50 MB directly and logs the allow verdict", async () => {
+    const root = join(fixtureRoot, "notes");
+    await mkdir(root, { recursive: true });
+    await writeSizedPdf(root, "small.pdf", 10 * 1024 * 1024);
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const source = await selectRoot(root);
+    const [id] = (await source.listPdfs()).map((entry) => entry.id);
+    await expect(source.openPdf(id)).resolves.toBeUndefined();
+    expect(electronState.openPath).toHaveBeenCalledWith(join(root, "small.pdf"));
+    expect(electronState.showMessageBox).not.toHaveBeenCalled();
+    expect(consoleLog).toHaveBeenCalledWith(
+      expect.stringContaining("[notebooks:pdf-size-guard]"),
+      expect.stringContaining('"sizeMb":10,"verdict":"allow"'),
+    );
+    consoleLog.mockRestore();
+    source.dispose();
+  });
+
+  it("shows a warning confirmation for PDFs over 50 MB and opens only when confirmed", async () => {
+    const root = join(fixtureRoot, "notes");
+    await mkdir(root, { recursive: true });
+    await writeSizedPdf(root, "warn.pdf", WARN_BYTES + 1024 * 1024);
+    const source = await selectRoot(root);
+    const [id] = (await source.listPdfs()).map((entry) => entry.id);
+
+    electronState.messageBoxResult = { response: 0 };
+    await expect(source.openPdf(id)).resolves.toBeUndefined();
+    expect(electronState.openPath).toHaveBeenCalledWith(join(root, "warn.pdf"));
+    expect(electronState.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(electronState.showMessageBox.mock.calls[0]![1]).toMatchObject({
+      type: "warning",
+      buttons: ["Open PDF", "Cancel"],
+    });
+    expect(electronState.showMessageBox.mock.calls[0]![1]?.detail).toContain("51.0 MB");
+
+    electronState.openPath.mockClear();
+    electronState.showMessageBox.mockClear();
+    electronState.messageBoxResult = { response: 1 };
+    await expect(source.openPdf(id)).rejects.toThrow("cancelled");
+    expect(electronState.openPath).not.toHaveBeenCalled();
+    source.dispose();
+  });
+
+  it("blocks PDFs over 100 MB with an error dialog and never opens them", async () => {
+    const root = join(fixtureRoot, "notes");
+    await mkdir(root, { recursive: true });
+    await writeSizedPdf(root, "blocked.pdf", BLOCK_BYTES + 1024 * 1024);
+    const source = await selectRoot(root);
+    const [id] = (await source.listPdfs()).map((entry) => entry.id);
+
+    await expect(source.openPdf(id)).rejects.toThrow("exceeds the supported size limit");
+    expect(electronState.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(electronState.showMessageBox.mock.calls[0]![1]).toMatchObject({
+      type: "error",
+      buttons: ["OK"],
+    });
+    expect(electronState.openPath).not.toHaveBeenCalled();
+    source.dispose();
+  });
+
+  it("applies the same guard when choosing a PDF through the file dialog", async () => {
+    const root = join(fixtureRoot, "notes");
+    await mkdir(root, { recursive: true });
+    await writeSizedPdf(root, "chosen.pdf", BLOCK_BYTES + 1024 * 1024);
+    const source = new LocalNoteSource(() => null);
+    electronState.dialogResult = { canceled: false, filePaths: [root] };
+    await source.chooseRoot();
+    electronState.dialogResult = { canceled: false, filePaths: [join(root, "chosen.pdf")] };
+    await expect(source.choosePdf()).rejects.toThrow("exceeds the supported size limit");
+    expect(electronState.openPath).not.toHaveBeenCalled();
     source.dispose();
   });
 });

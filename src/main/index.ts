@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { registerLocalNoteIpc, registerRemoteNoteIpc, registerUpdateIpc } from "./ipc.js";
+import { PdfSizeBlockedError } from "./local-source.js";
 import { APP_ORIGIN, registerAppProtocol, registerAppProtocolScheme } from "./protocol.js";
 import { createNoteSources } from "./note-source.js";
 import { registerGitHubAuthIpc } from "./github-oauth.js";
@@ -107,6 +108,7 @@ app.whenReady().then(async () => {
           accelerator: "CmdOrCtrl+O",
           click: () => {
             void localSource.choosePdf().catch((error: unknown) => {
+              if (error instanceof PdfSizeBlockedError) return; // size-guard error dialog already shown
               const message = error instanceof Error ? error.message : "The PDF could not be opened.";
               dialog.showErrorBox("Unable to open local PDF", message);
             });
