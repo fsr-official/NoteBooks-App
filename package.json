@@ -28,7 +28,8 @@
     "cap:open:ios": "pnpm exec cap open ios",
     "cap:open:android": "pnpm exec cap open android",
     "build:ios": "pnpm build:web && pnpm cap:sync:ios",
-    "build:android": "pnpm build:web && pnpm cap:sync:android"
+    "build:android": "pnpm build:web && pnpm cap:sync:android",
+    "pull:calculator": "node scripts/pull-calculator.mjs"
   },
   "dependencies": {
     "notebooks-graphing-calculator": "workspace:^",
