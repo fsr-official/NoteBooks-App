@@ -5,6 +5,8 @@ import type {
   DesktopLocalPdf,
   DesktopNoteSnapshot,
   DesktopUpdate,
+  DesktopVersion,
+  GitTag,
   NoteFileChange,
   NotebooksDesktopBridge,
   PendingUpdate,
@@ -98,6 +100,18 @@ const bridge: NotebooksDesktopBridge = {
     ipcRenderer.on("updates:download-complete", handler);
     return () => ipcRenderer.removeListener("updates:download-complete", handler);
   },
+
+  // Desktop versioning, v2.7 Phase M.
+  listVersions: () =>
+    ipcRenderer.invoke("versions:list") as Promise<DesktopVersion[]>,
+  getVersion: (version: string) =>
+    ipcRenderer.invoke("versions:get", version) as Promise<DesktopVersion | null>,
+  restoreVersion: (version: string) =>
+    ipcRenderer.invoke("versions:restore", version) as Promise<boolean>,
+  openVersioningWindow: () =>
+    ipcRenderer.invoke("versions:open-window") as Promise<void>,
+  listGitTags: () =>
+    ipcRenderer.invoke("versions:git-tags") as Promise<GitTag[]>,
 
   onLocalNotesChanged(listener) {
     if (typeof listener !== "function") throw new TypeError("A change listener is required.");

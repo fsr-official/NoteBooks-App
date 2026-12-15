@@ -63,6 +63,18 @@ export interface NotebooksDesktopBridge {
   getPendingUpdate(): Promise<PendingUpdate | null>;
   onDownloadProgress(listener: (progress: { bytesReceived: number; totalBytes?: number }) => void): () => void;
   onUpdateReadyToInstall(listener: (update: PendingUpdate) => void): () => void;
+
+  // Desktop versioning, v2.7 Phase M.
+  /** All known versions of the desktop app, newest first. */
+  listVersions(): Promise<DesktopVersion[]>;
+  /** Details for a single version, or `null` when unknown. */
+  getVersion(version: string): Promise<DesktopVersion | null>;
+  /** Downloads and installs a previous version on restart. */
+  restoreVersion(version: string): Promise<boolean>;
+  /** Opens the desktop version-history window. */
+  openVersioningWindow(): Promise<void>;
+  /** Local git tags of the Electron source. */
+  listGitTags(): Promise<GitTag[]>;
 }
 
 declare global {
@@ -95,6 +107,24 @@ export interface PendingUpdate {
   notes?: string;
   mandatory?: boolean;
   publishedAt?: string;
+}
+
+/** A release of the NoteBooks desktop application, as tracked by the version history. */
+export interface DesktopVersion {
+  version: string;
+  tag?: string;
+  commit?: string;
+  date?: string;
+  notes?: string;
+  downloadUrl?: string;
+  isCurrent: boolean;
+}
+
+/** A local git tag of the Electron source, resolved to a commit and date. */
+export interface GitTag {
+  tag: string;
+  commit: string;
+  date: string;
 }
 
 export interface ServerNoteContent extends ServerNoteIdentity {

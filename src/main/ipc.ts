@@ -2,7 +2,13 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { LocalNoteSource } from "./local-source.js";
 import type { RemoteNoteSource } from "./remote-source.js";
 import type { AutoUpdater } from "./updater.js";
-import type { ServerNoteIdentity, DesktopUpdate } from "../shared/contracts.js";
+import type { VersionService } from "./versioning.js";
+import type {
+  ServerNoteIdentity,
+  DesktopUpdate,
+  DesktopVersion,
+  GitTag,
+} from "../shared/contracts.js";
 import type { NotebooksDesktopBridge, NoteFileChange } from "../shared/contracts.js";
 import type { BrowserWindow } from "electron";
 
@@ -163,6 +169,47 @@ export function registerUpdateIpc(
     },
     "updates:install-and-restart": async () => getUpdater().installPendingUpdate(),
     "updates:pending:get": async () => getUpdater().getPendingUpdate(),
+  };
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, ...args) => {
+      assertTrustedSender(event);
+      return handlers[channel](event, ...args);
+    });
+  }
+}
+
+export function registerVersionIpc(
+  getVersionService: () => VersionService,
+  getWindow: () => BrowserWindow | null,
+  openVersioningWindow: () => void,
+): void {
+  const registeredChannels = [
+    "versions:list",
+    "versions:get",
+    "versions:restore",
+    "versions:git-tags",
+    "versions:open-window",
+  ] as const;
+
+  const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
+    "versions:list": async () => getVersionService().listVersions(),
+    "versions:get": async (_event, version: unknown) => {
+      if (typeof version !== "string") {
+        throw new Error("A version is required.");
+      }
+      return getVersionService().getVersion(version);
+    },
+    "versions:restore": async (_event, version: unknown) => {
+      if (typeof version !== "string") {
+        throw new Error("A version is required.");
+      }
+      return getVersionService().restoreVersion(version);
+    },
+    "versions:git-tags": async () => getVersionService().listGitTags(),
+    "versions:open-window": async () => {
+      openVersioningWindow();
+    },
   };
   for (const channel of registeredChannels) {
     ipcMain.removeHandler(channel);

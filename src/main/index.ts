@@ -1,15 +1,18 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
-import { registerLocalNoteIpc, registerRemoteNoteIpc, registerUpdateIpc } from "./ipc.js";
+import { registerLocalNoteIpc, registerRemoteNoteIpc, registerUpdateIpc, registerVersionIpc } from "./ipc.js";
 import { APP_ORIGIN, registerAppProtocol, registerAppProtocolScheme } from "./protocol.js";
 import { createNoteSources } from "./note-source.js";
 import { registerGitHubAuthIpc } from "./github-oauth.js";
 import { AutoUpdater } from "./updater.js";
+import { VersionService } from "./versioning.js";
+import type { WebContents } from "electron";
 
 registerAppProtocolScheme();
 app.setName("NoteBooks");
 
 let mainWindow: BrowserWindow | null = null;
+let versioningWindow: BrowserWindow | null = null;
 const noteSources = createNoteSources(() => mainWindow);
 const localSource = noteSources.local;
 const remoteSource = noteSources.remote;
@@ -29,6 +32,16 @@ try {
 } catch {
   // NOTEBOOKS_BACKEND_API_BASE_URL not configured; updates are unavailable.
 }
+
+// Phase M versioning: history of the running version plus every release the
+// AutoUpdater detects, and restore of a previous release through the same
+// download + install-on-restart flow. It works without a Backend (history is
+// just the running version); restoring requires a configured updater.
+const versionService = new VersionService(
+  () => app.getVersion(),
+  app.getAppPath(),
+  updater ?? null,
+);
 
 function isTrustedAppUrl(value: string): boolean {
   try {
@@ -89,6 +102,52 @@ async function createWindow(): Promise<void> {
   await mainWindow.loadURL(APP_ORIGIN);
 }
 
+/** Applies the same navigation guardrails to every Electron-rendered window. */
+function guardWebContents(webContents: WebContents): void {
+  webContents.on("will-navigate", (event, navigationUrl) => {
+    if (!isTrustedAppUrl(navigationUrl)) {
+      event.preventDefault();
+      openValidatedExternalLink(navigationUrl);
+    }
+  });
+  webContents.on("will-redirect", (event, navigationUrl) => {
+    if (!isTrustedAppUrl(navigationUrl)) event.preventDefault();
+  });
+  webContents.setWindowOpenHandler(({ url }) => {
+    openValidatedExternalLink(url);
+    return { action: "deny" };
+  });
+}
+
+/** Opens the Phase M version-history window (focuses it if already open). */
+function openVersioningWindow(): void {
+  if (versioningWindow && !versioningWindow.isDestroyed()) {
+    void versioningWindow.focus();
+    return;
+  }
+  const preload = join(__dirname, "../preload/index.js");
+  versioningWindow = new BrowserWindow({
+    width: 920,
+    height: 680,
+    minWidth: 640,
+    minHeight: 480,
+    show: false,
+    webPreferences: {
+      preload,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  guardWebContents(versioningWindow.webContents);
+  versioningWindow.once("ready-to-show", () => versioningWindow?.show());
+  // Loaded from the local source tree during development; the pinned Client
+  // export is not modified by this phase, so the versioning UI ships as a
+  // dedicated Electron-side window.
+  void versioningWindow.loadFile(join(app.getAppPath(), "src", "renderer", "versioning", "index.html"));
+  versioningWindow.on("closed", () => { versioningWindow = null; });
+}
+
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
@@ -98,6 +157,7 @@ app.whenReady().then(async () => {
   registerRemoteNoteIpc(remoteSource, () => mainWindow);
   registerGitHubAuthIpc();
   if (updater) registerUpdateIpc(() => updater, () => mainWindow);
+  registerVersionIpc(() => versionService, () => mainWindow, openVersioningWindow);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
       label: "File",
@@ -116,9 +176,25 @@ app.whenReady().then(async () => {
         { role: "quit" },
       ],
     },
+    {
+      label: "View",
+      submenu: [
+        {
+          label: "Version History…",
+          accelerator: "CmdOrCtrl+Shift+V",
+          click: () => void openVersioningWindow(),
+        },
+      ],
+    },
   ]));
   await createWindow();
   if (updater) {
+    // Version history: record every release the updater detects (poll or SSE)
+    // so the version-history UI can list it, then notify the renderer.
+    updater.setUpdateListener((update) => {
+      versionService.recordVersion(update);
+      updater.notifyUpdate(update);
+    });
     // Install any staged update before opening the window; if this triggers a
     // restart the rest of startup is skipped by the exiting process.
     const installed = await updater.installPendingUpdate();
@@ -128,6 +204,7 @@ app.whenReady().then(async () => {
     // Phase 1 startup poll (catches up after a restart when SSE memory is empty).
     void updater.checkForUpdate().then((update) => {
       if (update) {
+        versionService.recordVersion(update);
         updater.notifyUpdate(update);
       }
     });

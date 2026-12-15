@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Version History — NoteBooks Desktop</title>
+<link rel="stylesheet" href="index.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <h1>Version History</h1>
+      <p class="subtitle">NoteBooks Desktop &mdash; releases, tags, and restore</p>
+    </header>
+
+    <section class="card">
+      <h2>Versions</h2>
+      <p id="current-note" class="note"></p>
+      <table id="versions-table">
+        <thead>
+          <tr><th>Version</th><th>Tag</th><th>Released</th><th class="num">Current</th><th></th></tr>
+        </thead>
+        <tbody id="versions-list"></tbody>
+      </table>
+      <p id="versions-empty" class="empty hidden">
+        No release history yet. Detected releases appear here after the next update check.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Local tags</h2>
+      <ul id="tags-list"></ul>
+      <p id="tags-empty" class="empty hidden">No local git tags found.</p>
+    </section>
+
+    <section class="card" id="detail-section" hidden>
+      <h2 id="detail-title">Version <span id="detail-version"></span></h2>
+      <dl class="meta">
+        <dt>Version</dt><dd id="detail-version-dd"></dd>
+        <dt>Tag</dt><dd id="detail-tag-dd"></dd>
+        <dt>Commit</dt><dd id="detail-commit-dd"></dd>
+        <dt>Released</dt><dd id="detail-date-dd"></dd>
+        <dt>Download URL</dt><dd id="detail-download-dd"></dd>
+      </dl>
+      <h3>Release notes</h3>
+      <pre id="detail-notes"></pre>
+      <div id="detail-actions">
+        <button id="restore-btn" type="button">Restore this version</button>
+      </div>
+      <p id="detail-status" class="status"></p>
+      <progress id="detail-progress" hidden></progress>
+    </section>
+  </div>
+  <script src="index.js"></script>
+</body>
+</html>
