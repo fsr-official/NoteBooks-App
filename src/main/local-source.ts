@@ -27,6 +27,7 @@ import type { NoteSource } from "./note-source.js";
 const STATE_FILE = "desktop-local-root.json";
 const HISTORY_DIRECTORY = "local-note-history";
 const MAX_NOTE_BYTES = 2 * 1024 * 1024;
+const PDF_WARN_BYTES = 50 * 1024 * 1024;
 const MAX_PDF_BYTES = 100 * 1024 * 1024;
 const MAX_SCAN_FILES = 20_000;
 const MAX_SNAPSHOTS_PER_NOTE = 100;
@@ -66,6 +67,38 @@ function titleFor(path: string): string {
 
 function toPosix(path: string): string {
   return path.split(sep).join("/");
+}
+
+type PdfSizeVerdict =
+  | { kind: "allow" }
+  | { kind: "warn"; bytes: number }
+  | { kind: "block"; bytes: number };
+
+function pdfSizeVerdict(size: number): PdfSizeVerdict {
+  if (size > MAX_PDF_BYTES) return { kind: "block", bytes: size };
+  if (size > PDF_WARN_BYTES) return { kind: "warn", bytes: size };
+  return { kind: "allow" };
+}
+
+/** Audit log entry for every PDF size check performed before opening a local PDF. */
+function logPdfSizeCheck(absolutePath: string, size: number, verdict: PdfSizeVerdict): void {
+  console.log(
+    "[notebooks:pdf-size-guard]",
+    JSON.stringify({
+      path: absolutePath,
+      sizeBytes: size,
+      sizeMb: Number((size / (1024 * 1024)).toFixed(2)),
+      verdict: verdict.kind,
+    }),
+  );
+}
+
+/** Thrown when a PDF is over the 100 MB block limit and a user-facing error dialog has already been shown. */
+export class PdfSizeBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PdfSizeBlockedError";
+  }
 }
 
 export class LocalNoteSource implements NoteSource {
@@ -155,7 +188,7 @@ export class LocalNoteSource implements NoteSource {
   async openPdf(id: string): Promise<void> {
     const entry = await this.findById(id, "pdf");
     const info = await stat(entry.absolutePath);
-    if (info.size > MAX_PDF_BYTES) throw new Error("PDF exceeds the supported size limit.");
+    await this.enforcePdfGuard(entry.absolutePath, info.size);
     const error = await shell.openPath(entry.absolutePath);
     if (error) throw new Error("The system could not open this local PDF.");
   }
@@ -194,11 +227,47 @@ export class LocalNoteSource implements NoteSource {
       throw new Error("Choose a PDF inside the selected local notes folder.");
     }
     const info = await stat(canonical);
-    if (!info.isFile() || info.size > MAX_PDF_BYTES) {
-      throw new Error("PDF exceeds the supported size limit.");
+    if (!info.isFile()) {
+      throw new Error("The selected path is not a file.");
     }
+    await this.enforcePdfGuard(canonical, info.size);
     const error = await shell.openPath(canonical);
     if (error) throw new Error("The system could not open this local PDF.");
+  }
+
+  /** Applies the warn-at-50 MB / block-at-100 MB PDF size guard and records an audit log entry. */
+  private async enforcePdfGuard(absolutePath: string, size: number): Promise<void> {
+    const verdict = pdfSizeVerdict(size);
+    logPdfSizeCheck(absolutePath, size, verdict);
+    if (verdict.kind === "block") {
+      const window = this.getWindow();
+      await dialog.showMessageBox(window!, {
+        type: "error",
+        title: "Cannot open PDF",
+        message: "This PDF is too large to open.",
+        detail: `“${basename(absolutePath)}” is ${(size / (1024 * 1024)).toFixed(1)} MB and exceeds the 100 MB size limit.`,
+        buttons: ["OK"],
+      });
+      throw new PdfSizeBlockedError("PDF exceeds the supported size limit.");
+    }
+    if (verdict.kind === "warn" && !(await this.confirmPdfOpen(absolutePath, size))) {
+      throw new Error("Opening the PDF was cancelled.");
+    }
+  }
+
+  /** Shows the 50 MB–100 MB warning dialog and returns true only when the user confirms. */
+  private async confirmPdfOpen(absolutePath: string, size: number): Promise<boolean> {
+    const window = this.getWindow();
+    const { response } = await dialog.showMessageBox(window!, {
+      type: "warning",
+      title: "Large PDF",
+      message: "This PDF is larger than 50 MB.",
+      detail: `“${basename(absolutePath)}” is ${(size / (1024 * 1024)).toFixed(1)} MB and may be slow to open. Continue?`,
+      buttons: ["Open PDF", "Cancel"],
+      cancelId: 1,
+      defaultId: 0,
+    });
+    return response === 0;
   }
 
   async listSnapshots(id: string): Promise<DesktopNoteSnapshot[]> {
@@ -324,8 +393,9 @@ export class LocalNoteSource implements NoteSource {
       throw new Error("Local note path is outside the selected folder.");
     }
     const info = await stat(canonical);
-    const limit = kind === "pdf" ? MAX_PDF_BYTES : MAX_NOTE_BYTES;
-    if (info.size > limit) throw new Error("Local file exceeds the supported size limit.");
+    if (kind === "notes" && info.size > MAX_NOTE_BYTES) {
+      throw new Error("Local file exceeds the supported size limit.");
+    }
     return { ...entry, absolutePath: canonical };
   }
 
