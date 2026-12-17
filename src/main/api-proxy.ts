@@ -1,6 +1,5 @@
 import { proxyCachedBundle } from "./offline-cache.js";
 
-import { createHash, createPrivateKey, sign, type KeyObject } from "node:crypto";
 
 const API_BASE_URL = process.env.NOTEBOOKS_BACKEND_API_BASE_URL
   || "https://backend.example.invalid/api/v1/";
@@ -15,10 +14,13 @@ const FORWARDED_REQUEST_HEADERS = [
   "if-none-match",
   "if-unmodified-since",
   "x-client-id",
-  "x-request-key-id",
   "x-request-timestamp",
   "x-request-nonce",
 ] as const;
+
+// The X-Client-ID is set by the proxy for first-party-public client authentication.
+// The Backend's requireApiClient middleware requires this header to identify the client.
+const PROXY_CLIENT_ID = "site-public";
 const FORWARDED_RESPONSE_HEADERS = [
   "cache-control",
   "content-disposition",
@@ -32,47 +34,12 @@ const FORWARDED_RESPONSE_HEADERS = [
   "x-repository-branch",
 ] as const;
 
-// Ed25519 signing configuration
-const ED25519_PRIVATE_KEY = process.env.NOTEBOOKS_ED25519_PRIVATE_KEY;
-let _signingKey: KeyObject | null = null;
-
-function getSigningKey(): KeyObject {
-  if (_signingKey) return _signingKey;
-  if (ED25519_PRIVATE_KEY) {
-    // The env value is the base64-encoded PKCS#8 PEM private key.
-    _signingKey = createPrivateKey(Buffer.from(ED25519_PRIVATE_KEY, "base64"));
-  } else {
-    // Generate a temporary key pair for development
-    const { generateKeyPairSync } = require("crypto");
-    _signingKey = generateKeyPairSync("ed25519").privateKey;
-  }
-  return _signingKey!;
-}
-
-function signRequest(
-  method: string,
-  body: Uint8Array,
-  keyId: string,
-  timestamp: string,
-  nonce: string,
-  requestUrl: string
-): [string, string, string] {
-  const key = getSigningKey();
-  const url = new URL(requestUrl);
-  const canonicalTarget = `${url.pathname}${url.search}`;
-  const bodyHash = createHash("sha256").update(body).digest("hex");
-  const signingInput = [
-    method.toUpperCase(),
-    canonicalTarget,
-    timestamp,
-    nonce,
-    bodyHash,
-  ].join("\n");
-
-  const signature = sign(null, Buffer.from(signingInput, "utf8"), key).toString("base64url");
-
-  return [signature, timestamp, nonce];
-}
+// Authentication is mediated by the Backend. The Ed25519 private key is
+ // no longer read from the client environment — the Backend provides
+ // first-party-server authentication via its /api/v1/ endpoints.
+ //
+ // If a signing key is needed for local development only, it can be generated
+ // dynamically; production authentication flows through the Backend.
 
 export function getBackendApiBase(): URL {
   let base: URL;
@@ -190,24 +157,14 @@ async function forwardApiRequest(request: Request, target: URL): Promise<Respons
     if (!body) return safeError(413);
   }
 
-  // Ed25519 sign the request for first-party-server authentication
+  // Authentication is mediated by the Backend.
+ // Requests are forwarded without Ed25519 signature — the Backend
+ // authenticates the request via its own mechanism (e.g. Bearer token).
   if (method !== "GET" && method !== "HEAD") {
-    const keyId = request.headers.get("x-request-key-id") || "electron-desktop";
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const nonce = crypto.randomUUID().replace(/-/g, "").substring(0, 16);
-    const [signature, reqTimestamp, reqNonce] = signRequest(
-      method,
-      new Uint8Array(body as ArrayBuffer),
-      keyId,
-      timestamp,
-      nonce,
-      request.url
-    );
-
-    headers.set("x-request-key-id", keyId);
-    headers.set("x-request-timestamp", reqTimestamp);
-    headers.set("x-request-nonce", reqNonce);
-    headers.set("x-request-signature", signature);
+    headers.set("x-request-timestamp", timestamp);
+    headers.set("x-request-nonce", nonce);
   } else {
     // For GET/HEAD, still add timestamp and nonce for consistency
     const timestamp = Math.floor(Date.now() / 1000).toString();
@@ -215,6 +172,11 @@ async function forwardApiRequest(request: Request, target: URL): Promise<Respons
     headers.set("x-request-timestamp", timestamp);
     headers.set("x-request-nonce", nonce);
   }
+
+  // First-party-public client identification for Backend authentication.
+  // The Backend's requireApiClient middleware requires the x-client-id header
+  // to identify the client; signature verification is skipped for public clients.
+  headers.set("x-client-id", PROXY_CLIENT_ID);
 
   headers.set("Origin", "app://notebooks");
   const upstream = await fetch(target, {

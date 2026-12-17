@@ -18,11 +18,9 @@ const noteSources = createNoteSources(() => mainWindow);
 const localSource = noteSources.local;
 const remoteSource = noteSources.remote;
 
-// A remote/ source points at the user's own GitHub repository. Configure it
-// from the environment so the adapter can authenticate reads/writes against it.
-const githubOwner = process.env.NOTEBOOKS_GITHUB_OWNER;
-const githubRepo = process.env.NOTEBOOKS_GITHUB_REPO;
-if (githubOwner && githubRepo) remoteSource.configure(githubOwner, githubRepo);
+// The remote source configuration is now managed by the Backend.
+// remoteSource.configure() calls are handled server-side; the client no longer
+ // reads NOTEBOOKS_GITHUB_OWNER or NOTEBOOKS_GITHUB_REPO from the environment.
 
 // The auto-update checker polls the Backend for a newer desktop version and
 // exposes the opt-in auto-download setting over IPC. It is optional: if the
