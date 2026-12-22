@@ -1,8 +1,8 @@
 import { proxyCachedBundle } from "./offline-cache.js";
+import { getBackendApiBaseUrl } from "./backend-config.js";
 
 
-const API_BASE_URL = process.env.NOTEBOOKS_BACKEND_API_BASE_URL
-  || "https://backend.example.invalid/api/v1/";
+const API_BASE_URL = getBackendApiBaseUrl();
 const MAX_API_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_API_PATH_LENGTH = 4096;
 const FORWARDED_REQUEST_HEADERS = [

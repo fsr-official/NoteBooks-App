@@ -23,13 +23,14 @@ const remoteSource = noteSources.remote;
  // reads NOTEBOOKS_GITHUB_OWNER or NOTEBOOKS_GITHUB_REPO from the environment.
 
 // The auto-update checker polls the Backend for a newer desktop version and
-// exposes the opt-in auto-download setting over IPC. It is optional: if the
-// Backend URL is not configured the updater is silently skipped.
+// exposes the opt-in auto-download setting over IPC. The Backend URL is baked
+// into the app (NOTEBOOKS_BACKEND_API_BASE_URL overrides it); on any
+// unexpected setup failure updates are silently skipped.
 let updater: AutoUpdater | null = null;
 try {
   updater = new AutoUpdater();
 } catch {
-  // NOTEBOOKS_BACKEND_API_BASE_URL not configured; updates are unavailable.
+  // updates are unavailable without a working Backend URL
 }
 
 // Phase M versioning: history of the running version plus every release the

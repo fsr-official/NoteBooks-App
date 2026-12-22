@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { BrowserWindow } from "electron";
 import type { DesktopUpdate, PendingUpdate } from "../shared/contracts.js";
+import { getBackendApiBaseUrl } from "./backend-config.js";
 
 /**
  * Phase 1 + 2 + 3 auto-update checker for NoteBooks-Electron.
@@ -42,10 +43,9 @@ export class AutoUpdater {
   private readonly pendingMetadataPath: string;
 
   constructor() {
-    const base = process.env.NOTEBOOKS_BACKEND_API_BASE_URL;
-    if (!base) {
-      throw new Error("NOTEBOOKS_BACKEND_API_BASE_URL is not configured.");
-    }
+    // Falls back to the production Backend URL baked into the app;
+    // NOTEBOOKS_BACKEND_API_BASE_URL overrides it when set.
+    const base = getBackendApiBaseUrl();
     this.backendBase = base.replace(/\/$/, "");
 
     const userData = app.getPath("userData");

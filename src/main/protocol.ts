@@ -3,6 +3,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { protocol, type Session } from "electron";
 import { proxyApiRequest } from "./api-proxy.js";
+import { getBackendApiBaseUrl } from "./backend-config.js";
 
 export const APP_ORIGIN = "app://notebooks";
 const MAX_STATIC_BYTES = 64 * 1024 * 1024;
@@ -69,10 +70,8 @@ function inlineScriptHashes(html: string): string[] {
 }
 
 function getBackendOrigin(): string | null {
-  const base = process.env.NOTEBOOKS_BACKEND_API_BASE_URL;
-  if (!base) return null;
   try {
-    const url = new URL(base);
+    const url = new URL(getBackendApiBaseUrl());
     return `${url.protocol}//${url.host}`;
   } catch {
     return null;
