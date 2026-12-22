@@ -32,18 +32,19 @@
     "pull:calculator": "node scripts/pull-calculator.mjs"
   },
   "dependencies": {
-    "notebooks-graphing-calculator": "workspace:^",
+    "@capacitor/android": "^7.6.11",
     "@capacitor/core": "^7.1.0",
     "@capacitor/ios": "^7.6.11",
-    "@capacitor/android": "^7.6.11",
+    "notebooks-graphing-calculator": "workspace:^",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^7.1.0",
+    "@electron/asar": "^4.3.4",
     "@types/node": "^22.15.30",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "@capacitor/cli": "^7.1.0",
     "@vitejs/plugin-react": "^4.4.1",
     "electron": "^36.4.0",
     "electron-builder": "26.3.6",

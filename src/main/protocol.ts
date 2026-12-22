@@ -68,16 +68,29 @@ function inlineScriptHashes(html: string): string[] {
   return hashes;
 }
 
-function contentSecurityPolicy(html: string): string {
+function getBackendOrigin(): string | null {
+  const base = process.env.NOTEBOOKS_BACKEND_API_BASE_URL;
+  if (!base) return null;
+  try {
+    const url = new URL(base);
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return null;
+  }
+}
+
+function contentSecurityPolicy(html: string, backendOrigin: string | null = null): string {
   const hashes = inlineScriptHashes(html);
   const scriptSources = ["'self'", "blob:", ...hashes].join(" ");
+  const connectSources = ["'self'", "app://notebooks"];
+  if (backendOrigin) connectSources.push(backendOrigin);
   return [
     "default-src 'self'",
     `script-src ${scriptSources}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self' data:",
-    "connect-src 'self' app://notebooks",
+    `connect-src ${connectSources.join(" ")}`,
     "media-src 'self'",
     "frame-src 'self'",
     "object-src 'none'",
@@ -150,7 +163,8 @@ export function registerAppProtocol(session: Session, rendererRoot: string): voi
         "Referrer-Policy": "no-referrer",
       });
       if (extname(file).toLowerCase() === ".html") {
-        headers.set("Content-Security-Policy", contentSecurityPolicy(body.toString("utf8")));
+        const backendOrigin = getBackendOrigin();
+        headers.set("Content-Security-Policy", contentSecurityPolicy(body.toString("utf8"), backendOrigin));
       }
       return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
     } catch {

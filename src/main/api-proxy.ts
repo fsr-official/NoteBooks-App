@@ -176,7 +176,10 @@ async function forwardApiRequest(request: Request, target: URL): Promise<Respons
   // First-party-public client identification for Backend authentication.
   // The Backend's requireApiClient middleware requires the x-client-id header
   // to identify the client; signature verification is skipped for public clients.
-  headers.set("x-client-id", PROXY_CLIENT_ID);
+  // Preserve incoming x-client-id (e.g. "desktop" from the Electron shell); default to "site-public".
+  if (!headers.has("x-client-id")) {
+    headers.set("x-client-id", PROXY_CLIENT_ID);
+  }
 
   headers.set("Origin", "app://notebooks");
   const upstream = await fetch(target, {
