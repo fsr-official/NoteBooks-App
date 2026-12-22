@@ -30,6 +30,8 @@ export interface NotebooksDesktopBridge {
   chooseLocalNotes(): Promise<void>;
   listLocalNotes(): Promise<DesktopLocalNote[]>;
   readLocalNote(id: string): Promise<DesktopLocalNoteContent>;
+  listLocalRoots(): Promise<Array<{ name: string; target: string }>>;
+  removeLocalRoot(name: string): Promise<void>;
   writeLocalNote(id: string, content: string): Promise<DesktopLocalNoteContent>;
   listSnapshots(noteId: string): Promise<DesktopNoteSnapshot[]>;
   restoreSnapshot(snapshotId: string): Promise<DesktopLocalNoteContent>;

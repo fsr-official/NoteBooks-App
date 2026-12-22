@@ -26,6 +26,10 @@ const bridge: NotebooksDesktopBridge = {
     ipcRenderer.invoke("local-notes:restore", snapshotId) as Promise<DesktopLocalNoteContent>,
   openLocalPdf: (id) => ipcRenderer.invoke("local-notes:pdf-open", id) as Promise<void>,
   listLocalPdfs: () => ipcRenderer.invoke("local-notes:pdf-list") as Promise<DesktopLocalPdf[]>,
+  listLocalRoots: () =>
+    ipcRenderer.invoke("local-notes:roots") as Promise<Array<{ name: string; target: string }>>,
+  removeLocalRoot: (name: string) =>
+    ipcRenderer.invoke("local-notes:remove-root", name) as Promise<void>,
 
   // Remote (user-owned GitHub repo) notes, v2.7.
   githubAuthorizeUrl: () => ipcRenderer.invoke("github-oauth:authorize-url") as Promise<string>,

@@ -22,6 +22,8 @@ const registeredChannels = [
   "local-notes:restore",
   "local-notes:pdf-list",
   "local-notes:pdf-open",
+  "local-notes:roots",
+  "local-notes:remove-root",
 ] as const;
 
 function assertTrustedSender(event: IpcMainInvokeEvent): void {
@@ -54,7 +56,7 @@ export function registerLocalNoteIpc(
   getWindow: () => BrowserWindow | null,
 ): void {
   const handlers: Record<(typeof registeredChannels)[number], (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown> = {
-    "local-notes:choose": async () => localSource.chooseRoot(),
+    "local-notes:choose": async () => localSource.addFolder(),
     "local-notes:list": async () => localSource.list(),
     "local-notes:read": async (_event, id) => localSource.read(noteId(id)),
     "local-notes:write": async (_event, id, content) => {
@@ -72,6 +74,11 @@ export function registerLocalNoteIpc(
     },
     "local-notes:pdf-list": async () => localSource.listPdfs(),
     "local-notes:pdf-open": async (_event, id) => localSource.openPdf(noteId(id)),
+    "local-notes:roots": async () => localSource.listRoots(),
+    "local-notes:remove-root": async (_event, name: unknown) => {
+      if (typeof name !== "string") throw new Error("A folder name is required.");
+      return localSource.removeFolder(name);
+    },
   };
   for (const channel of registeredChannels) {
     ipcMain.removeHandler(channel);

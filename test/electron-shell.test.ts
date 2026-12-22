@@ -331,8 +331,8 @@ describe("local note source", () => {
     const source = await selectRoot(root);
     const notes = await source.list();
     expect(notes).toHaveLength(1);
-    expect(notes[0]?.path).toBe("sub/lesson.mdx");
-    expect(await source.read(notes[0]!.id)).toMatchObject({ content: "original", path: "sub/lesson.mdx" });
+    expect(notes[0]?.path).toBe("notes/sub/lesson.mdx");
+    expect(await source.read(notes[0]!.id)).toMatchObject({ content: "original", path: "notes/sub/lesson.mdx" });
 
     await source.write(notes[0]!.id, "updated");
     const snapshots = await source.listSnapshots(notes[0]!.id);
@@ -356,13 +356,13 @@ describe("local note source", () => {
     const source = await selectRoot(root);
     const notes = await source.list();
     expect(await source.read(notes[0]!.id)).toMatchObject({ content: "private local body" });
-    expect((await source.listPdfs()).map((entry) => entry.path)).toEqual(["book.pdf"]);
+    expect((await source.listPdfs()).map((entry) => entry.path)).toEqual(["notes/book.pdf"]);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
     await expect(source.openPdf((await source.listPdfs())[0]!.id)).resolves.toBeUndefined();
     expect(electronState.openPath).toHaveBeenCalledWith(join(root, "book.pdf"));
 
     electronState.dialogResult = { canceled: false, filePaths: [outsidePdf] };
-    await expect(source.choosePdf()).rejects.toThrow("inside the selected local notes folder");
+    await expect(source.choosePdf()).rejects.toThrow("Choose a PDF inside one of the local notes folder");
     expect(electronState.openPath).toHaveBeenCalledTimes(1);
     source.dispose();
   });
@@ -386,7 +386,7 @@ describe("local note source", () => {
     const change = new Promise<{ path: string; kind: string }>((resolveChange, reject) => {
       const timeout = setTimeout(() => reject(new Error("No local file change notification received")), 2500);
       source.onChange = (value) => {
-        if (value.path === "observed.md") {
+        if (value.path === "notes/observed.md") {
           clearTimeout(timeout);
           resolveChange(value);
         }
@@ -395,7 +395,7 @@ describe("local note source", () => {
         void writeFile(join(root, "observed.md"), "fixture");
       }, 100);
     });
-    await expect(change).resolves.toMatchObject({ path: "observed.md", kind: "unknown" });
+    await expect(change).resolves.toMatchObject({ path: "notes/observed.md", kind: "unknown" });
     source.dispose();
   });
 });

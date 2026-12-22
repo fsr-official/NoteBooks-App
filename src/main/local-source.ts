@@ -9,6 +9,8 @@ import {
   rename,
   rm,
   stat,
+  symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -24,7 +26,8 @@ import type {
 } from "../shared/contracts.js";
 import type { NoteSource } from "./note-source.js";
 
-const STATE_FILE = "desktop-local-root.json";
+const ROOT_DIRECTORY = "notebooks-local-roots";
+const STATE_FILE = "desktop-local-roots.json";
 const HISTORY_DIRECTORY = "local-note-history";
 const MAX_NOTE_BYTES = 2 * 1024 * 1024;
 const PDF_WARN_BYTES = 50 * 1024 * 1024;
@@ -35,16 +38,23 @@ const MAX_HISTORY_BYTES = 100 * 1024 * 1024;
 const NOTE_EXTENSIONS = new Set([".md", ".markdown", ".mdx"]);
 const ALLOWED_EXTENSIONS = new Set([...NOTE_EXTENSIONS, ".pdf"]);
 
-interface PersistedRoot {
-  root: string | null;
+interface RootLink {
+  name: string;
+  target: string;
 }
 
 interface SnapshotRecord extends DesktopNoteSnapshot {
   content: string;
 }
 
-function isWithinRoot(root: string, target: string): boolean {
-  const path = relative(root, target);
+interface WatchedFolder {
+  folder: string;
+  rootName: string;
+  rootTarget: string;
+}
+
+function isWithinTarget(target: string, absolutePath: string): boolean {
+  const path = relative(target, absolutePath);
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
 }
 
@@ -103,30 +113,44 @@ export class PdfSizeBlockedError extends Error {
 
 export class LocalNoteSource implements NoteSource {
   readonly kind = "local" as const;
-  private root: string | null = null;
+  private roots = new Map<string, string>();
   private watcher: FSWatcher[] = [];
   private watchGeneration = 0;
   private watchTimer: NodeJS.Timeout | null = null;
   onChange: ((change: NoteFileChange) => void) | null = null;
   private readonly statePath = join(app.getPath("userData"), STATE_FILE);
+  private readonly rootDirectory = join(app.getPath("userData"), ROOT_DIRECTORY);
   private readonly historyPath = join(app.getPath("userData"), HISTORY_DIRECTORY);
 
   constructor(private readonly getWindow: () => BrowserWindow | null) {}
 
   async initialize(): Promise<void> {
+    await mkdir(this.rootDirectory, { recursive: true });
     try {
-      const state = JSON.parse(await readFile(this.statePath, "utf8")) as PersistedRoot;
-      if (typeof state.root === "string") {
-        const canonical = await realpath(state.root);
-        if ((await stat(canonical)).isDirectory()) this.root = canonical;
+      const state = JSON.parse(await readFile(this.statePath, "utf8")) as RootLink[];
+      if (Array.isArray(state)) {
+        for (const entry of state) {
+          try {
+            const canonical = await realpath(entry.target);
+            if ((await stat(canonical)).isDirectory()) {
+              this.roots.set(entry.name, canonical);
+            }
+          } catch {
+            // Root target no longer available; skip it.
+          }
+        }
       }
     } catch {
-      this.root = null;
+      // No state yet.
     }
     this.refreshWatcher();
   }
 
-  async chooseRoot(): Promise<void> {
+  async listRoots(): Promise<Array<{ name: string; target: string }>> {
+    return [...this.roots.entries()].map(([name, target]) => ({ name, target }));
+  }
+
+  async addFolder(): Promise<void> {
     const options: OpenDialogOptions = {
       title: "Choose a local notes folder",
       properties: ["openDirectory"],
@@ -136,11 +160,51 @@ export class LocalNoteSource implements NoteSource {
       ? await dialog.showOpenDialog(window, options)
       : await dialog.showOpenDialog(options);
     if (selection.canceled || !selection.filePaths[0]) return;
-    const canonical = await realpath(selection.filePaths[0]);
-    if (!(await stat(canonical)).isDirectory()) throw new Error("The selected notes path is not a folder.");
-    this.root = canonical;
-    await this.persistRoot();
+    const target = await realpath(selection.filePaths[0]);
+    if (!(await stat(target)).isDirectory()) throw new Error("The selected notes path is not a folder.");
+    const name = this.uniqueFolderName(basename(target));
+    const symlinkPath = join(this.rootDirectory, name);
+    await mkdir(this.rootDirectory, { recursive: true });
+    try {
+      await symlink(target, symlinkPath);
+    } catch {
+      throw new Error("Could not create a local notes folder link.");
+    }
+    this.roots.set(name, target);
+    await this.persistRoots();
     this.refreshWatcher();
+  }
+
+  /** Backward-compatible alias for `addFolder`. */
+  chooseRoot(): Promise<void> {
+    return this.addFolder();
+  }
+
+  async removeFolder(name: string): Promise<void> {
+    if (!this.roots.has(name)) throw new Error("Local notes folder is not tracked.");
+    const symlinkPath = join(this.rootDirectory, name);
+    await unlink(symlinkPath).catch(() => undefined);
+    this.roots.delete(name);
+    await this.persistRoots();
+    this.refreshWatcher();
+  }
+
+  private uniqueFolderName(desired: string): string {
+    let name = desired;
+    let counter = 1;
+    while (this.roots.has(name)) {
+      name = `${desired} (${counter})`;
+      counter += 1;
+    }
+    return name;
+  }
+
+  private async persistRoots(): Promise<void> {
+    await mkdir(app.getPath("userData"), { recursive: true });
+    const entries = [...this.roots.entries()].map(([name, target]) => ({ name, target }));
+    const temporary = `${this.statePath}.${process.pid}.tmp`;
+    await writeFile(temporary, JSON.stringify(entries), { flag: "w" });
+    await rename(temporary, this.statePath);
   }
 
   async list(): Promise<DesktopLocalNote[]> {
@@ -194,10 +258,11 @@ export class LocalNoteSource implements NoteSource {
   }
 
   async choosePdf(): Promise<void> {
-    const root = await this.getRoot();
+    const roots = await this.listRoots();
+    if (roots.length === 0) throw new Error("Add a local notes folder first.");
     const options: OpenDialogOptions = {
-      title: "Open a PDF from the selected notes folder",
-      defaultPath: root,
+      title: "Open a PDF from a local notes folder",
+      defaultPath: roots[0]!.target,
       properties: ["openFile"],
       filters: [{ name: "PDF documents", extensions: ["pdf"] }],
     };
@@ -208,23 +273,26 @@ export class LocalNoteSource implements NoteSource {
     if (selection.canceled || !selection.filePaths[0]) return;
 
     const selectedPath = resolve(selection.filePaths[0]);
-    if (!isWithinRoot(root, selectedPath)) {
-      throw new Error("Choose a PDF inside the selected local notes folder.");
+    const targets = roots.map((r) => r.target);
+    if (!targets.some((target) => isWithinTarget(target, selectedPath))) {
+      throw new Error("Choose a PDF inside one of the local notes folders.");
     }
-    const relativePath = toPosix(relative(root, selectedPath));
-    if (!isSafeRelativePath(relativePath) || extname(relativePath).toLowerCase() !== ".pdf") {
+    const containing = roots.find((r) => isWithinTarget(r.target, selectedPath));
+    if (!containing) throw new Error("Choose a PDF inside one of the local notes folders.");
+    const rel = toPosix(relative(containing.target, selectedPath));
+    if (!isSafeRelativePath(rel) || extname(rel).toLowerCase() !== ".pdf") {
       throw new Error("The selected file is not a supported local PDF.");
     }
-    let current = root;
-    for (const segment of relativePath.split("/")) {
+    let current = containing.target;
+    for (const segment of rel.split("/")) {
       current = join(current, segment);
       if ((await lstat(current)).isSymbolicLink()) {
         throw new Error("Symbolic links are not allowed for local PDFs.");
       }
     }
     const canonical = await realpath(selectedPath);
-    if (!isWithinRoot(root, canonical)) {
-      throw new Error("Choose a PDF inside the selected local notes folder.");
+    if (!targets.some((target) => isWithinTarget(target, canonical))) {
+      throw new Error("Choose a PDF inside one of the local notes folders.");
     }
     const info = await stat(canonical);
     if (!info.isFile()) {
@@ -333,45 +401,30 @@ export class LocalNoteSource implements NoteSource {
     this.clearWatcher();
   }
 
-  private async persistRoot(): Promise<void> {
-    await mkdir(app.getPath("userData"), { recursive: true });
-    const temporary = `${this.statePath}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify({ root: this.root } satisfies PersistedRoot), { flag: "w" });
-    await rename(temporary, this.statePath);
-  }
-
-  private async getRoot(): Promise<string> {
-    if (!this.root) throw new Error("Choose a local notes folder first.");
-    const canonical = await realpath(this.root);
-    if (canonical !== this.root || !(await stat(canonical)).isDirectory()) {
-      throw new Error("The selected local notes folder is no longer available.");
-    }
-    return canonical;
-  }
-
   private async listEntries(kind: "notes" | "pdf"): Promise<Array<{ id: string; path: string; absolutePath: string }>> {
-    const root = await this.getRoot();
     const result: Array<{ id: string; path: string; absolutePath: string }> = [];
-    const pending = [root];
     let visited = 0;
-    while (pending.length > 0 && visited < MAX_SCAN_FILES) {
-      const directory = pending.pop();
-      if (!directory) continue;
-      const children = await readdir(directory, { withFileTypes: true }).catch(() => []);
-      for (const child of children) {
-        if (++visited > MAX_SCAN_FILES || child.name.startsWith(".")) continue;
-        const absolutePath = join(directory, child.name);
-        if (child.isSymbolicLink()) continue;
-        if (child.isDirectory()) {
-          pending.push(absolutePath);
-          continue;
+    for (const [name, target] of [...this.roots.entries()]) {
+      const pending = [target];
+      while (pending.length > 0 && visited < MAX_SCAN_FILES) {
+        const directory = pending.pop();
+        if (!directory) continue;
+        const children = await readdir(directory, { withFileTypes: true }).catch(() => []);
+        for (const child of children) {
+          if (++visited > MAX_SCAN_FILES || child.name.startsWith(".")) continue;
+          const absolutePath = join(directory, child.name);
+          if (child.isSymbolicLink()) continue;
+          if (child.isDirectory()) {
+            pending.push(absolutePath);
+            continue;
+          }
+          if (!child.isFile()) continue;
+          const extension = extname(child.name).toLowerCase();
+          if (kind === "notes" ? !NOTE_EXTENSIONS.has(extension) : extension !== ".pdf") continue;
+          const path = toPosix(`${name}/${relative(target, absolutePath)}`);
+          if (!isSafeRelativePath(path)) continue;
+          result.push({ id: noteId(path), path, absolutePath });
         }
-        if (!child.isFile()) continue;
-        const extension = extname(child.name).toLowerCase();
-        if (kind === "notes" ? !NOTE_EXTENSIONS.has(extension) : extension !== ".pdf") continue;
-        const path = toPosix(relative(root, absolutePath));
-        if (!isSafeRelativePath(path)) continue;
-        result.push({ id: noteId(path), path, absolutePath });
       }
     }
     return result.sort((left, right) => left.path.localeCompare(right.path));
@@ -380,17 +433,21 @@ export class LocalNoteSource implements NoteSource {
   private async findById(id: string, kind: "notes" | "pdf") {
     if (typeof id !== "string" || !/^[\da-f]{64}$/.test(id)) throw new Error("Invalid local note identifier.");
     const entry = (await this.listEntries(kind)).find((candidate) => candidate.id === id);
-    if (!entry || !isSafeRelativePath(entry.path)) throw new Error("Local note was not found in the selected folder.");
-    const root = await this.getRoot();
-    let current = root;
-    for (const segment of entry.path.split("/")) {
+    if (!entry || !isSafeRelativePath(entry.path)) throw new Error("Local note was not found in any tracked folder.");
+    const [rootName] = entry.path.split("/");
+    if (!rootName) throw new Error("Local note was not found in any tracked folder.");
+    const target = this.roots.get(rootName);
+    if (!target) throw new Error("Local note folder is no longer tracked.");
+    let current = target;
+    const segments = entry.path.split("/").slice(1);
+    for (const segment of segments) {
       current = join(current, segment);
       const info = await lstat(current);
-      if (info.isSymbolicLink()) throw new Error("Symbolic links are not allowed in local notes.");
+      if (info.isSymbolicLink()) throw new Error("Symbolic links are not allowed inside local notes folders.");
     }
     const canonical = await realpath(current);
-    if (!isWithinRoot(root, canonical) || !(await stat(canonical)).isFile()) {
-      throw new Error("Local note path is outside the selected folder.");
+    if (!isWithinTarget(target, canonical) || !(await stat(canonical)).isFile()) {
+      throw new Error("Local note path is outside its tracked folder.");
     }
     const info = await stat(canonical);
     if (kind === "notes" && info.size > MAX_NOTE_BYTES) {
@@ -468,26 +525,28 @@ export class LocalNoteSource implements NoteSource {
   private refreshWatcher(): void {
     this.clearWatcher();
     const generation = this.watchGeneration;
-    void this.getRoot().then(async (root) => {
-      const folders = [root];
+    void (async () => {
+      const folders: WatchedFolder[] = [];
+      for (const [rootName, rootTarget] of this.roots) {
+        folders.push({ folder: rootTarget, rootName, rootTarget });
+      }
       const watchers: FSWatcher[] = [];
       while (folders.length > 0 && folders.length < MAX_SCAN_FILES) {
         if (generation !== this.watchGeneration) break;
         const folder = folders.pop();
         if (!folder) continue;
-        const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+        const entries = await readdir(folder.folder, { withFileTypes: true }).catch(() => []);
         for (const entry of entries) {
           if (entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith(".")) {
-            folders.push(join(folder, entry.name));
+            folders.push({ folder: join(folder.folder, entry.name), rootName: folder.rootName, rootTarget: folder.rootTarget });
           }
         }
         try {
-          watchers.push(watch(folder, (_event, filename) => {
+          watchers.push(watch(folder.folder, (_event, filename) => {
             const name = filename?.toString();
-            const relativePath = name ? toPosix(relative(root, join(folder, name))) : "";
-            const extension = extname(relativePath).toLowerCase();
-            if (ALLOWED_EXTENSIONS.has(extension) && isSafeRelativePath(relativePath)) {
-              this.emitChange({ path: relativePath, kind: "unknown" });
+            const extension = extname(name ?? "").toLowerCase();
+            if (ALLOWED_EXTENSIONS.has(extension) && name) {
+              this.emitChange({ path: `${folder.rootName}/${toPosix(relative(folder.rootTarget, join(folder.folder, name)))}`, kind: "unknown" });
             }
             if (this.watchTimer) clearTimeout(this.watchTimer);
             this.watchTimer = setTimeout(() => this.refreshWatcher(), 220);
@@ -501,7 +560,7 @@ export class LocalNoteSource implements NoteSource {
         return;
       }
       this.watcher = watchers;
-    }).catch(() => undefined);
+    })().catch(() => undefined);
   }
 
   private clearWatcher(): void {
@@ -517,6 +576,8 @@ export class LocalNoteSource implements NoteSource {
   }
 
   async getRootPath(): Promise<string> {
-    return this.getRoot();
+    const roots = await this.listRoots();
+    if (roots.length === 0) throw new Error("No local notes folders are tracked.");
+    return roots[0]!.target;
   }
 }
