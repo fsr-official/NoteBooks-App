@@ -170,7 +170,7 @@ describe("local Electron packaging configuration", () => {
     expect(builderConfig).toMatch(/^  identity:\s*null\s*$/m);
     expect(builderConfig).toMatch(/^  signAndEditExecutable:\s*false\s*$/m);
     expect(fileBlock?.match(/^\s+-\s+(.+)$/gm)?.map((line) => line.replace(/^\s+-\s+/, "")))
-      .toEqual(["dist/**/*", "out/renderer/**/*", "package.json"]);
+      .toEqual(["dist/**/*", "out/renderer/**/*", "package.json", "\"!node_modules/**\""]);
     expect(builderConfig).toMatch(/^  output:\s*release\/artifacts\s*$/m);
 
     const packageJson = JSON.parse(await readFile(join(projectRoot, "package.json"), "utf8"));
