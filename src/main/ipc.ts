@@ -18,6 +18,8 @@ const registeredChannels = [
   "local-notes:list",
   "local-notes:read",
   "local-notes:write",
+  "local-notes:create",
+  "local-notes:remove",
   "local-notes:snapshots",
   "local-notes:restore",
   "local-notes:pdf-list",
@@ -64,6 +66,15 @@ export function registerLocalNoteIpc(
         throw new Error("Local note content exceeds the supported size limit.");
       }
       return localSource.write(noteId(id), content);
+    },
+    "local-notes:create": async (_event, relativePath, content) => {
+      if (typeof relativePath !== "string") throw new Error("A local note path is required.");
+      if (typeof content !== "string") throw new Error("Local note content is required.");
+      return localSource.createNote(relativePath, content);
+    },
+    "local-notes:remove": async (_event, relativePath) => {
+      if (typeof relativePath !== "string") throw new Error("A local note path is required.");
+      return localSource.removeNote(relativePath);
     },
     "local-notes:snapshots": async (_event, id) => localSource.listSnapshots(noteId(id)),
     "local-notes:restore": async (_event, snapshotId) => {

@@ -249,6 +249,55 @@ export class LocalNoteSource implements NoteSource {
     return { id, path: entry.path, title: titleFor(entry.path), content };
   }
 
+  private async resolveNotePath(relativePath: string): Promise<{
+    target: string;
+    absolutePath: string;
+    segments: string[];
+  }> {
+    if (!isSafeRelativePath(relativePath)) throw new Error("Invalid local note path.");
+    const [rootName, ...restSegments] = relativePath.split("/");
+    if (!rootName || restSegments.length === 0) {
+      throw new Error("A local note path must include a folder and a file name.");
+    }
+    const target = this.roots.get(rootName);
+    if (!target) throw new Error("Local note folder is no longer tracked.");
+    let current = target;
+    for (const segment of restSegments.slice(0, -1)) {
+      current = join(current, segment);
+      const info = await lstat(current);
+      if (info.isSymbolicLink()) throw new Error("Symbolic links are not allowed inside local notes folders.");
+    }
+    const absolutePath = join(target, ...restSegments);
+    return { target, absolutePath, segments: restSegments };
+  }
+
+  async createNote(relativePath: string, content: string): Promise<DesktopLocalNoteContent> {
+    if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > MAX_NOTE_BYTES) {
+      throw new Error("Local note content exceeds the supported size limit.");
+    }
+    const { absolutePath } = await this.resolveNotePath(relativePath);
+    const info = await stat(absolutePath).catch(() => null);
+    if (info) throw new Error("A local note with this path already exists.");
+    const parent = join(absolutePath, "..");
+    await mkdir(parent, { recursive: true });
+    await this.atomicWrite(absolutePath, content);
+    this.emitChange({ path: relativePath, kind: "added" });
+    return {
+      id: noteId(relativePath),
+      path: relativePath,
+      title: titleFor(relativePath),
+      content,
+    };
+  }
+
+  async removeNote(relativePath: string): Promise<void> {
+    const { absolutePath } = await this.resolveNotePath(relativePath);
+    const info = await stat(absolutePath).catch(() => null);
+    if (!info || !info.isFile()) throw new Error("Local note was not found.");
+    await rm(absolutePath, { force: true });
+    this.emitChange({ path: relativePath, kind: "removed" });
+  }
+
   async openPdf(id: string): Promise<void> {
     const entry = await this.findById(id, "pdf");
     const info = await stat(entry.absolutePath);

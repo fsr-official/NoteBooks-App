@@ -20,6 +20,10 @@ const bridge: NotebooksDesktopBridge = {
   readLocalNote: (id) => ipcRenderer.invoke("local-notes:read", id) as Promise<DesktopLocalNoteContent>,
   writeLocalNote: (id, content) =>
     ipcRenderer.invoke("local-notes:write", id, content) as Promise<DesktopLocalNoteContent>,
+  createLocalNote: (path, content) =>
+    ipcRenderer.invoke("local-notes:create", path, content) as Promise<DesktopLocalNoteContent>,
+  removeLocalNote: (path) =>
+    ipcRenderer.invoke("local-notes:remove", path) as Promise<void>,
   listSnapshots: (noteId) =>
     ipcRenderer.invoke("local-notes:snapshots", noteId) as Promise<DesktopNoteSnapshot[]>,
   restoreSnapshot: (snapshotId) =>
